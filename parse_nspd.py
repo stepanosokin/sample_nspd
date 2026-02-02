@@ -4,9 +4,13 @@ import brotli
 import json
 
 
-def parse_nspd(cad_num: str):
+def parse_nspd(cad_num: str, strict: bool = False):
     # Запрашиваем данные по кадастровому номеру из API НСПД.
     # Ожидается, что API вернёт GeoJSON-подобную структуру в поле `data`.
+    empty_result = {
+        'type': 'FeatureCollection',
+        'features': []
+    }
     with requests.Session() as s:
         # Создаём HTTP-сессию, чтобы переиспользовать соединение и заголовки.
         headers = {
@@ -26,7 +30,6 @@ def parse_nspd(cad_num: str):
         "sec-fetch-mode": "cors",
         "sec-fetch-site": "same-origin",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"
-        # , "x-requested-with": "XMLHttpRequest"
         }
         params = {
             # Параметры запроса передаются через `params=`, requests сам выполнит URL-encoding.
@@ -36,13 +39,33 @@ def parse_nspd(cad_num: str):
         }
         # Выполняем GET-запрос к поисковому API.
         # verify=False отключает проверку TLS-сертификата (не рекомендуется в проде).
-        result = s.get('https://nspd.gov.ru/api/geoportal/v2/search/geoportal', 
-                       headers=headers,
-                       params=params,
-                       verify=False)
+        try:
+            result = s.get('https://nspd.gov.ru/api/geoportal/v2/search/geoportal', 
+                           headers=headers,
+                           params=params,
+                           verify=False,
+                           timeout=30)
+            result.raise_for_status()
+        except requests.RequestException as e:
+            if strict:
+                raise
+            print(f"Request failed for cad_num={cad_num}: {e}")
+            return empty_result
     
     # Извлекаем полезную нагрузку (GeoJSON) из ответа API.
-    return result.json()['data']
+    try:
+        payload = result.json()
+    except ValueError as e:
+        if strict:
+            raise
+        print(f"Failed to decode JSON for cad_num={cad_num}: {e}")
+        return empty_result
+
+    data = payload.get('data') if isinstance(payload, dict) else None
+    if not data:
+        return empty_result
+
+    return data
     pass
 
 cad_nums = ['50:23:0030142:19', '50:23:0030142:20']
